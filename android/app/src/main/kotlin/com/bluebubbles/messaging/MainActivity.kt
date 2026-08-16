@@ -15,6 +15,8 @@ import com.bluebubbles.messaging.services.extension.KeyboardViewFactory
 import com.bluebubbles.messaging.services.extension.LiveExtensionFactory
 import com.bluebubbles.messaging.services.extension.MessageViewHandle
 import com.bluebubbles.messaging.services.rustpush.APNService
+import com.bluebubbles.messaging.services.sms.DefaultSmsAppQuery
+import com.bluebubbles.messaging.services.sms.RequestDefaultSmsAppHandler
 import com.bluebubbles.messaging.services.system.CreateDocumentHandler
 import com.bluebubbles.messaging.services.system.EnableBTHandler
 import com.rmawatson.flutterisolate.FlutterIsolatePlugin
@@ -119,6 +121,13 @@ class MainActivity : FlutterFragmentActivity(), ComponentCallbacks2 {
         if (requestCode == Constants.enableBtRequestCode) {
             var result = EnableBTHandler.savedResult!!
             result.success(true)
+        }
+        if (requestCode == Constants.defaultSmsAppRequestCode) {
+            val result = RequestDefaultSmsAppHandler.savedResult
+            RequestDefaultSmsAppHandler.savedResult = null
+            // The role dialog can report cancelled even when the role was granted, so trust
+            // the package manager over the result code.
+            result?.success(DefaultSmsAppQuery.isDefault(this))
         }
     }
 }

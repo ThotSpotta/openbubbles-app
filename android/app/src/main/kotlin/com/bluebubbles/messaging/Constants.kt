@@ -24,6 +24,7 @@ class Constants {
         const val documentSaveRequestCode = 2000
         const val dartWorkerNotificationId = 1000000
         const val enableBtRequestCode = 50001
+        const val defaultSmsAppRequestCode = 50002
     }
 }
 

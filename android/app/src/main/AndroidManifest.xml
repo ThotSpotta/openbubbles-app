@@ -67,6 +67,10 @@
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.provider.Telephony.SMS_RECEIVED" /> <!-- Permission added by external package - remove it here -->
     <uses-permission android:name="android.permission.USE_ICC_AUTH_WITH_DEVICE_IDENTIFIER" /> <!-- SMSLess auth with Carrier -->
+    <!-- Required to hold the default SMS app role: we write incoming messages to the
+         telephony provider ourselves once the system stops doing it for us. -->
+    <uses-permission android:name="android.permission.WRITE_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_WAP_PUSH" />
     <uses-permission
         android:name="android.permission.REQUEST_INSTALL_PACKAGES"
         tools:node="remove" />
@@ -136,6 +140,55 @@
         <receiver
             android:name="com.bluebubbles.telephony_plus.send.MySentReceiver"
             android:taskAffinity="com.bluebubbles.messaging.SMS_SENT1" />
+
+        <!-- Default SMS app role. SMS_DELIVER / WAP_PUSH_DELIVER are only broadcast to the
+             app holding the role; the four components below are all required for the role
+             to be offered to us at all. -->
+        <receiver
+            android:name=".services.sms.SmsDeliverReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_DELIVER" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".services.sms.MmsDeliverReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_WAP_PUSH">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.WAP_PUSH_DELIVER" />
+                <data android:mimeType="application/vnd.wap.mms-message" />
+            </intent-filter>
+        </receiver>
+
+        <!-- android-smsmms locates these two by matching taskAffinity against its own
+             action constants (BroadcastUtils.addClassName), so the affinity strings must be
+             the library's literals, not our package name. -->
+        <receiver
+            android:name=".services.sms.MmsReceivedReceiverImpl"
+            android:taskAffinity="com.klinker.android.messaging.MMS_RECEIVED" />
+
+        <receiver
+            android:name="com.klinker.android.send_message.MmsSentReceiver"
+            android:taskAffinity="com.klinker.android.messaging.MMS_SENT" />
+
+        <service
+            android:name=".services.sms.HeadlessSmsSendService"
+            android:exported="true"
+            android:permission="android.permission.SEND_RESPOND_VIA_MESSAGE">
+            <intent-filter>
+                <action android:name="android.intent.action.RESPOND_VIA_MESSAGE" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+
+                <data android:scheme="sms" />
+                <data android:scheme="smsto" />
+                <data android:scheme="mms" />
+                <data android:scheme="mmsto" />
+            </intent-filter>
+        </service>
 
         <service
             android:name=".services.facetime.FaceTimeInCallService"
@@ -342,6 +395,21 @@
                 <action android:name="android.intent.action.MAIN" />
 
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Required for the default SMS app role, and lets other apps hand us a
+                 "send a text to this number" intent. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SENDTO" />
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="sms" />
+                <data android:scheme="smsto" />
+                <data android:scheme="mms" />
+                <data android:scheme="mmsto" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

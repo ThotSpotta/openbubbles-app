@@ -54,6 +54,8 @@ import com.bluebubbles.messaging.services.system.GetZenMode
 import com.bluebubbles.messaging.services.system.HeifDecoder
 import com.bluebubbles.messaging.services.system.HeifEncoder
 import com.bluebubbles.messaging.services.system.NativeSyncIsolateHandler
+import com.bluebubbles.messaging.services.sms.DefaultSmsAppQuery
+import com.bluebubbles.messaging.services.sms.RequestDefaultSmsAppHandler
 import com.bluebubbles.messaging.services.system.OpenSMSAppHandler
 import com.bluebubbles.messaging.services.system.RecentContactsRequestHandler
 import com.bluebubbles.messaging.services.system.ShizukuGrantPermissionHandler
@@ -132,6 +134,8 @@ class MethodCallHandler {
             HeifDecoder.tag -> HeifDecoder().handleMethodCall(call, result, context)
             GetFullResolution.tag -> GetFullResolution().handleMethodCall(call, result, context)
             OpenSMSAppHandler.tag -> OpenSMSAppHandler().handleMethodCall(call, result, context)
+            DefaultSmsAppQuery.tag -> DefaultSmsAppQuery().handleMethodCall(call, result, context)
+            RequestDefaultSmsAppHandler.tag -> RequestDefaultSmsAppHandler().handleMethodCall(call, result, context)
             CreateDocumentHandler.tag -> CreateDocumentHandler().handleMethodCall(call, result, context)
             AppleAccountLoginHandler.tag -> AppleAccountLoginHandler().handleMethodCall(call, result, context)
             HeifEncoder.tag -> HeifEncoder().handleMethodCall(call, result, context)
