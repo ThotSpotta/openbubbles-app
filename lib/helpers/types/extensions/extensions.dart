@@ -115,6 +115,13 @@ extension ChatListHelpers on RxList<Chat> {
     }
   }
 
+  /// Applies the conversation list's iMessage/SMS filter, if one is active.
+  RxList<Chat> serviceHelper() {
+    final filter = chats.serviceFilter.value;
+    if (filter == ChatServiceFilter.all) return this;
+    return where(filter.matches).toList().obs;
+  }
+
   RxList<Chat> unknownSendersHelper(bool unknown) {
     if (!ss.settings.filterUnknownSenders.value) return this;
     if (unknown) {

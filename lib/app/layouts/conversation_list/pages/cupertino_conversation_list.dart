@@ -118,6 +118,7 @@ class CupertinoConversationListState
                               : chats.chats
                                   .archivedHelper(showArchived)
                                   .unknownSendersHelper(showUnknown)
+                                  .serviceHelper()
                                   .bigPinHelper(true);
 
                           if (_chats.isEmpty) {
@@ -286,6 +287,7 @@ class CupertinoConversationListState
                               : chats.chats
                                   .archivedHelper(showArchived)
                                   .unknownSendersHelper(showUnknown)
+                                  .serviceHelper()
                                   .bigPinHelper(false);
 
                           if (!chats.loadedChatBatch.value || _chats.isEmpty) {

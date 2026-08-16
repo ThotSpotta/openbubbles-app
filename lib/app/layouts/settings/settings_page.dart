@@ -15,6 +15,7 @@ import 'package:bluebubbles/services/network/backend_service.dart';
 import 'package:bluebubbles/services/rustpush/rustpush_service.dart';
 import 'package:bluebubbles/app/layouts/settings/pages/misc/about_panel.dart';
 import 'package:bluebubbles/app/layouts/settings/pages/message_view/attachment_panel.dart';
+import 'package:bluebubbles/app/layouts/settings/pages/sms/sms_panel.dart';
 import 'package:bluebubbles/app/layouts/settings/pages/conversation_list/chat_list_panel.dart';
 import 'package:bluebubbles/app/layouts/settings/pages/message_view/conversation_panel.dart';
 import 'package:bluebubbles/app/layouts/settings/pages/desktop/desktop_panel.dart';
@@ -464,6 +465,25 @@ class _SettingsPageState extends OptimizedState<SettingsPage> {
                                             Colors.deepPurpleAccent),
                                     trailing: const NextButton(),
                                   ),
+                                  if (Platform.isAndroid && backend.supportsSmsForwarding()) ...[
+                                    const SettingsDivider(),
+                                    SettingsTile(
+                                      backgroundColor: tileColor,
+                                      title: "SMS Settings",
+                                      onTap: () {
+                                        ns.pushAndRemoveSettingsUntil(
+                                          context,
+                                          SmsPanel(),
+                                          (route) => route.isFirst,
+                                        );
+                                      },
+                                      leading: const SettingsLeadingIcon(
+                                          iosIcon: CupertinoIcons.chat_bubble_2_fill,
+                                          materialIcon: Icons.sms,
+                                          containerColor: Colors.green),
+                                      trailing: const NextButton(),
+                                    ),
+                                  ],
                                   const SettingsDivider(),
                                   SettingsTile(
                                     backgroundColor: tileColor,

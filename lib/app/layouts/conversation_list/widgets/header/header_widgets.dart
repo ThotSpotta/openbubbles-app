@@ -132,6 +132,8 @@ class MaterialOverflowMenu extends StatelessWidget {
           goToFaceTime(context);
         } else if (value == 11) {
           goToPasswords(context);
+        } else if (value == 12) {
+          await showServiceFilterSelector(context);
         }
       },
       itemBuilder: (context) {
@@ -196,6 +198,16 @@ class MaterialOverflowMenu extends StatelessWidget {
               style: context.textTheme.bodyLarge!.apply(color: context.theme.colorScheme.properOnSurface),
             ),
           ),
+          if (backend.supportsSmsForwarding())
+            PopupMenuItem(
+              value: 12,
+              child: Text(
+                chats.serviceFilter.value == ChatServiceFilter.all
+                    ? 'Filter by Service'
+                    : 'Filter: ${chats.serviceFilter.value.label}',
+                style: context.textTheme.bodyLarge!.apply(color: context.theme.colorScheme.properOnSurface),
+              ),
+            ),
           PopupMenuItem(
             value: 2,
             child: Text(
@@ -351,6 +363,14 @@ class CupertinoOverflowMenu extends StatelessWidget {
             title: 'New Chat',
             icon: CupertinoIcons.plus,
             onTap: () => controller?.openNewChatCreator(context)
+          ),
+        if (backend.supportsSmsForwarding())
+          PullDownMenuItem(
+            title: chats.serviceFilter.value == ChatServiceFilter.all
+                ? 'Filter by Service'
+                : 'Filter: ${chats.serviceFilter.value.label}',
+            icon: CupertinoIcons.line_horizontal_3_decrease,
+            onTap: () => showServiceFilterSelector(context),
           ),
         PullDownMenuItem(
           title: 'Settings',
@@ -608,4 +628,37 @@ void goToProfile(BuildContext context) {
     context,
     ProfilePanel()
   );
+}
+
+/// Lets the user narrow the conversation list to a single messaging service.
+Future<void> showServiceFilterSelector(BuildContext context) async {
+  final selected = await showDialog<ChatServiceFilter>(
+    context: context,
+    builder: (BuildContext context) {
+      return AlertDialog(
+        backgroundColor: context.theme.colorScheme.properSurface,
+        title: Text("Filter by Service", style: context.theme.textTheme.titleLarge),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: ChatServiceFilter.values
+              .map((filter) => RadioListTile<ChatServiceFilter>(
+                    value: filter,
+                    groupValue: chats.serviceFilter.value,
+                    onChanged: (value) => Navigator.of(context).pop(value),
+                    activeColor: context.theme.colorScheme.primary,
+                    title: Text(filter.label, style: context.theme.textTheme.bodyLarge),
+                  ))
+              .toList(),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text("Cancel",
+                style: context.theme.textTheme.bodyLarge!.copyWith(color: context.theme.colorScheme.primary)),
+          ),
+        ],
+      );
+    },
+  );
+  if (selected != null) chats.serviceFilter.value = selected;
 }
