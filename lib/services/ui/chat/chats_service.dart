@@ -24,9 +24,13 @@ ChatsService chats = Get.isRegistered<ChatsService>() ? Get.find<ChatsService>()
 class ChatsService extends GetxService {
   static const batchSize = 15;
   int currentCount = 0;
-  late final StreamSubscription countSub;
+  late StreamSubscription countSub;
 
   final RxBool hasChats = false.obs;
+
+  /// Restricts the conversation list to one messaging service. Session-scoped — it always
+  /// starts at [ChatServiceFilter.all] so a filter can't be left on and forgotten.
+  final Rx<ChatServiceFilter> serviceFilter = ChatServiceFilter.all.obs;
   Completer<void> loadedAllChats = Completer();
   final RxBool loadedChatBatch = false.obs;
   final RxList<Chat> chats = <Chat>[].obs;
@@ -39,32 +43,43 @@ class ChatsService extends GetxService {
   void onInit() {
     super.onInit();
     if (!kIsWeb) {
-      // watch for new chats
-      (() async {
-        final countQuery = (Database.chats.query(Chat_.dateDeleted.isNull().and(Chat_.telephonyId.isNull()).and(Chat_.isRoutingStub.equals(false).or(Chat_.isRoutingStub.isNull())))..order(Chat_.id, flags: Order.descending))
-            .watch(triggerImmediately: true);
-        countSub = countQuery.listen((event) async {
-          if (!ss.settings.finishedSetup.value) return;
-          final newCount = event.count();
-          if (newCount > currentCount && currentCount != 0) {
-            final chat = event.findFirst()!;
-            if (chat.latestMessage.dateCreated!.millisecondsSinceEpoch == 0) {
-              // wait for the chat.addMessage to go through
-              await Future.delayed(const Duration(milliseconds: 500));
-              // refresh the latest message
-              chat.dbLatestMessage;
-            }
-            await addChat(chat);
-          }
-          currentCount = newCount;
-        });
-      })();
+      _watchForNewChats();
+      // Toggling local SMS changes which chats are visible, so the watcher has to be
+      // rebuilt against the new condition and the list reloaded from scratch.
+      ever(ss.settings.localSmsEnabled, (_) async {
+        countSub.cancel();
+        _watchForNewChats();
+        await init(force: true);
+      });
     } else {
       countSub = WebListeners.newChat.listen((chat) async {
         if (!ss.settings.finishedSetup.value) return;
         await addChat(chat);
       });
     }
+  }
+
+  void _watchForNewChats() {
+    final visibility = Chat.visibilityCondition();
+    final condition =
+        visibility == null ? Chat_.dateDeleted.isNull() : Chat_.dateDeleted.isNull().and(visibility);
+    final countQuery =
+        (Database.chats.query(condition)..order(Chat_.id, flags: Order.descending)).watch(triggerImmediately: true);
+    countSub = countQuery.listen((event) async {
+      if (!ss.settings.finishedSetup.value) return;
+      final newCount = event.count();
+      if (newCount > currentCount && currentCount != 0) {
+        final chat = event.findFirst()!;
+        if (chat.latestMessage.dateCreated!.millisecondsSinceEpoch == 0) {
+          // wait for the chat.addMessage to go through
+          await Future.delayed(const Duration(milliseconds: 500));
+          // refresh the latest message
+          chat.dbLatestMessage;
+        }
+        await addChat(chat);
+      }
+      currentCount = newCount;
+    });
   }
 
   RxList<Handle> suggestedHandles = <Handle>[].obs;
@@ -200,7 +215,7 @@ class ChatsService extends GetxService {
     final index = chats.indexWhere((e) => updated.guid == e.guid);
     if (index != -1) {
       // delete
-      if (updated.isRoutingStub) {
+      if (updated.isHiddenStub) {
         chats.removeAt(index);
         return true;
       }
@@ -215,7 +230,7 @@ class ChatsService extends GetxService {
   }
 
   Future<void> addChat(Chat toAdd) async {
-    if (toAdd.isRoutingStub) return;
+    if (toAdd.isHiddenStub) return;
     chats.add(toAdd);
     cm.createChatController(toAdd);
     sort();

@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:bluebubbles/app/components/custom_text_editing_controllers.dart';
 import 'package:bluebubbles/app/layouts/chat_creator/widgets/chat_creator_tile.dart';
+import 'package:bluebubbles/app/layouts/chat_creator/widgets/message_type_toggle.dart';
 import 'package:bluebubbles/app/layouts/conversation_view/pages/conversation_view.dart';
 import 'package:bluebubbles/app/layouts/conversation_view/widgets/text_field/conversation_text_field.dart';
 import 'package:bluebubbles/app/wrappers/theme_switcher.dart';
@@ -188,7 +189,7 @@ class ChatCreatorState extends OptimizedState<ChatCreator> {
                 style: context.theme.textTheme.titleLarge,
               ),
               content: Text(
-                "${ss.settings.smsForwardingTargets.isEmpty ? 'You can start a text here, and sending it will open your default messaging app. ' : ''}Rate limits can start at 0 users for brand new accounts. The only way to resolve a rate limit is patience, trying to reconfigure or re-install to 'fix' the rate limit will result in being temporarily blocked from iMessage.",
+                "${ss.settings.localSmsEnabled.value ? 'You can start a text here and it will be sent over SMS. ' : ss.settings.smsForwardingTargets.isEmpty ? 'You can start a text here, and sending it will open your default messaging app. ' : ''}Rate limits can start at 0 users for brand new accounts. The only way to resolve a rate limit is patience, trying to reconfigure or re-install to 'fix' the rate limit will result in being temporarily blocked from iMessage.",
                 style: context.theme.textTheme.bodyLarge,
               ),
               backgroundColor: context.theme.colorScheme.properSurface,
@@ -640,60 +641,21 @@ class ChatCreatorState extends OptimizedState<ChatCreator> {
                 ),
               ),
               if (backend.supportsSmsForwarding())
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 15.0).add(const EdgeInsets.only(bottom: 5.0)),
-                  child: ToggleButtons(
-                    constraints: BoxConstraints(minWidth: (ns.width(context) - 35) / 2),
-                    fillColor: context.theme.colorScheme.bubble(context, iMessage).withOpacity(0.2),
-                    splashColor: context.theme.colorScheme.bubble(context, iMessage).withOpacity(0.2),
-                    children: [
-                      const Row(
-                        children: [
-                          Padding(
-                            padding: EdgeInsets.all(8.0),
-                            child: Text("iMessage"),
-                          ),
-                          Icon(CupertinoIcons.chat_bubble, size: 16),
-                        ],
-                      ),
-                      const Row(
-                        children: [
-                          Padding(
-                            padding: EdgeInsets.all(8.0),
-                            child: Text("Text Message"),
-                          ),
-                          Icon(Icons.messenger_outline, size: 16),
-                        ],
-                      ),
-                    ],
-                    borderRadius: BorderRadius.circular(20),
-                    selectedBorderColor: context.theme.colorScheme.bubble(context, iMessage),
-                    selectedColor: context.theme.colorScheme.bubble(context, iMessage),
-                    isSelected: [iMessage, sms],
-                    onPressed: (index) async {
-                      selectedContacts.clear();
-                      addressController.text = "";
-                      if (index == 0) {
-                        setState(() {
-                          iMessage = true;
-                          textController.supportsFormatting = true;
-                          sms = false;
-                          filteredChats = List<Chat>.from(existingChats.where((e) => e.isIMessage));
-                        });
-                        await cm.setAllInactive();
-                        fakeController.value = null;
-                      } else {
-                        setState(() {
-                          iMessage = false;
-                          textController.supportsFormatting = false;
-                          sms = true;
-                          filteredChats = List<Chat>.from(existingChats.where((e) => !e.isIMessage));
-                        });
-                        await cm.setAllInactive();
-                        fakeController.value = null;
-                      }
-                    },
-                  ),
+                MessageTypeToggle(
+                  selectedService: iMessage ? ChatServiceType.iMessage : ChatServiceType.sms,
+                  onToggle: (index) async {
+                    selectedContacts.clear();
+                    addressController.text = "";
+                    final toIMessage = index == 0;
+                    setState(() {
+                      iMessage = toIMessage;
+                      textController.supportsFormatting = toIMessage;
+                      sms = !toIMessage;
+                      filteredChats = List<Chat>.from(existingChats.where((e) => e.isIMessage == toIMessage));
+                    });
+                    await cm.setAllInactive();
+                    fakeController.value = null;
+                  },
                 ),
               Expanded(
                 child: Theme(
@@ -926,8 +888,9 @@ class ChatCreatorState extends OptimizedState<ChatCreator> {
                               existsOnServer = false;
                             }
                           }
-                          if (!iMessage && ss.settings.smsForwardingTargets.keys.isEmpty) {
-                            // we have no one to sms forward to, open the default messaging app
+                          if (!iMessage && ss.settings.smsForwardingTargets.keys.isEmpty && !ss.settings.localSmsEnabled.value) {
+                            // we have no one to sms forward to and can't text from here ourselves,
+                            // so open the default messaging app
                             if (kIsDesktop) {
                               showSnackbar("Someone's not on iMessage!", "Enable SMS forwarding on another device!");
                               return;

@@ -7,6 +7,7 @@ export 'backend/notifications/notifications_service.dart';
 export 'backend/queue/incoming_queue.dart';
 export 'backend/queue/outgoing_queue.dart';
 export 'backend/settings/settings_service.dart';
+export 'backend/sms/local_sms_service.dart';
 export 'backend/setup/setup_service.dart';
 export 'backend/sync/full_sync_manager.dart';
 export 'backend/sync/handle_sync_manager.dart';

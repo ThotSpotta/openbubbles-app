@@ -23,6 +23,7 @@ import 'package:mime_type/mime_type.dart';
 // ignore: unnecessary_import
 import 'package:objectbox/objectbox.dart';
 import 'package:supercharged/supercharged.dart';
+import 'package:telephony_plus/telephony_plus.dart';
 import 'package:tuple/tuple.dart';
 import 'package:universal_io/io.dart';
 
@@ -273,7 +274,9 @@ class GetChats extends AsyncTask<List<dynamic>, List<Chat>> {
       if (stuff.length >= 3 && stuff[2] != null && stuff[2] is List) {
         queryBuilder = Database.chats.query(Chat_.id.oneOf(stuff[2] as List<int>));
       } else {
-        queryBuilder = Database.chats.query(Chat_.dateDeleted.isNull().and(Chat_.isRoutingStub.equals(false).or(Chat_.isRoutingStub.isNull())));
+        final visibility = Chat.visibilityCondition();
+        queryBuilder = Database.chats.query(
+            visibility == null ? Chat_.dateDeleted.isNull() : Chat_.dateDeleted.isNull().and(visibility));
       }
 
       // Build the query, applying some sorting so we get data in the correct order.
@@ -497,6 +500,9 @@ class Chat {
       var acceptableHandles = [];
       if (isRoutingStub) {
         acceptableHandles = await api.getMyPhoneHandles(state: pushService.state!.client);
+        // Local SMS doesn't require the SIM to be registered with Apple. With nothing to
+        // validate against, whatever the telephony provider told us is the best we have.
+        if (acceptableHandles.isEmpty) return usingHandle!;
       } else {
         acceptableHandles = ss.settings.smsForwardingTargets.keys.toList();
       }
@@ -507,7 +513,8 @@ class Chat {
     if (usingHandle == null) {
       if (isRpSms) {
         if (isRoutingStub) {
-          usingHandle = (await api.getMyPhoneHandles(state: pushService.state!.client))[0];
+          final registered = await api.getMyPhoneHandles(state: pushService.state!.client);
+          usingHandle = registered.firstOrNull ?? "tel:${await TelephonyPlus().getNumber()}";
         } else {
           usingHandle = ss.settings.smsForwardingTargets.keys.firstOrNull!;
         }
@@ -962,8 +969,17 @@ class Chat {
     return result;
   }
 
+  /// Handles an SMS/MMS that telephony_plus observed in the system provider.
+  ///
+  /// There are two independent consumers, and both, either, or neither may be active:
+  ///   * [Settings.isSmsRouter] relays the message onward to the user's Apple devices over
+  ///     APNs. Nothing is persisted locally for this — the message is only in transit.
+  ///   * [Settings.localSmsEnabled] keeps the message in this app, so the conversation shows
+  ///     up alongside iMessage chats.
   Future<void> deliverSMS(String sender, bool fromMe, List<Map<String, dynamic>> parts) async {
-    if (!ss.settings.isSmsRouter.value) {
+    final relay = ss.settings.isSmsRouter.value;
+    final persist = ss.settings.localSmsEnabled.value;
+    if (!relay && !persist) {
       return; // don't deliver if not enabled :)
     }
     if (sender.isEmail) return; // no one uses this feature anyway, and can't debug it due to TMO's MXRT AUP
@@ -992,7 +1008,9 @@ class Chat {
       if (part["contentType"] == "text/plain") {
         var bodyString = utf8.decode(partContent);
         if (bodyString.trim() == "") continue;
-        final _message = Message(
+        // hasBeenForwarded keeps forwardIfNessesary from sending this straight back out
+        // over the SIM it just arrived on.
+        Message buildText({required bool temp}) => Message(
           text: bodyString,
           threadOriginatorPart: "0:0:0",
           dateCreated: DateTime.now(),
@@ -1009,19 +1027,24 @@ class Chat {
               messagePart: 0,
             )
           )])],
-          temp: true,
+          temp: temp,
         );
-        await backend.sendMessage(this, _message);
-        if (fromMe) {
-          await (backend as RustPushBackend).confirmSmsSent(_message, this, true);
+        if (relay) {
+          final _message = buildText(temp: true);
+          await backend.sendMessage(this, _message);
+          if (fromMe) {
+            await (backend as RustPushBackend).confirmSmsSent(_message, this, true);
+          }
+        }
+        if (persist) {
+          await _persistLocalSms(buildText(temp: false));
         }
       } else {
         var myUuid = "${part["id"]}_0";
         String data = await rootBundle.loadString("assets/rustpush/uti-map.json");
         final utiMap = jsonDecode(data);
 
-      
-        final _message = Message(
+        Message buildAttachment({required bool temp}) => Message(
           text: " ",
           threadOriginatorPart: "0:0:0",
           dateCreated: DateTime.now(),
@@ -1050,16 +1073,37 @@ class Chat {
               transferName: "${part["id"]}.${extensionFromMime(part["contentType"] as String) ?? "bin"}"
             )
           ],
-          temp: true,
+          temp: temp,
         );
-        await _message.attachments.first!.writeToDisk();
-        await (backend as RustPushBackend).forwardMMSAttachment(this, _message, _message.attachments.first!);
-        File(_message.attachments.first!.path).deleteSync();
-        if (fromMe) {
-          await (backend as RustPushBackend).confirmSmsSent(_message, this, true);
+        // Relay runs first: it deletes the staged file when it's done, which would otherwise
+        // take the persisted copy's attachment with it (both use the same guid-derived path).
+        if (relay) {
+          final _message = buildAttachment(temp: true);
+          await _message.attachments.first!.writeToDisk();
+          await (backend as RustPushBackend).forwardMMSAttachment(this, _message, _message.attachments.first!);
+          File(_message.attachments.first!.path).deleteSync();
+          if (fromMe) {
+            await (backend as RustPushBackend).confirmSmsSent(_message, this, true);
+          }
+        }
+        if (persist) {
+          final _message = buildAttachment(temp: false);
+          await _message.attachments.first!.writeToDisk();
+          await _persistLocalSms(_message);
         }
       }
     }
+  }
+
+  /// Stores a message that arrived over the SIM and notifies for it like any other.
+  Future<void> _persistLocalSms(Message message) async {
+    if (Message.findOne(guid: message.guid) != null) {
+      return; // the observer can re-report a row; don't duplicate it
+    }
+    if (!message.isFromMe! && (!ls.isAlive || !cm.isChatActive(guid))) {
+      await MessageHelper.handleNotification(message, this);
+    }
+    await addMessage(message);
   }
 
   List<String> getRustHandlesExcludingMine() {
@@ -1668,6 +1712,25 @@ class Chat {
   }
 
   bool get isTextForwarding => guid.startsWith("SMS") || isRpSms;
+
+  /// A conversation carried by this device's own SIM rather than by APNs.
+  ///
+  /// These are stored as routing stubs because they originally existed only to relay SMS
+  /// onward to the user's Apple devices. With [Settings.localSmsEnabled] they are also the
+  /// user's own SMS conversations, and are shown and sent from directly.
+  bool get isLocalSms => isRoutingStub && isRpSms;
+
+  /// Hidden from the conversation list — a relay-only stub the user never interacts with.
+  bool get isHiddenStub => isRoutingStub && !ss.settings.localSmsEnabled.value;
+
+  /// Restricts a query to chats the user should actually see. Returns null when no
+  /// restriction applies, so callers can skip `and`-ing anything on.
+  static Condition<Chat>? visibilityCondition() {
+    if (ss.settings.localSmsEnabled.value) return null;
+    return Chat_.telephonyId
+        .isNull()
+        .and(Chat_.isRoutingStub.equals(false).or(Chat_.isRoutingStub.isNull()));
+  }
 
   bool get isSMS => false;
 

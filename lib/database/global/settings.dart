@@ -197,6 +197,11 @@ class Settings {
   final RxBool deviceIsHosted = false.obs;
   final RxnString hostedToken = RxnString();
   final RxBool isSmsRouter = false.obs; // true if we can send/recieve from the app, and via sms forwarding over APNs
+  // true if SMS conversations on this device's SIM are shown and sent from within the app,
+  // rather than only being relayed onward to Apple devices
+  final RxBool localSmsEnabled = false.obs;
+  // set once we've imported pre-existing threads out of the system SMS provider
+  final RxBool localSmsBackfilled = false.obs;
   final RxBool vpnWarned = false.obs;
   final RxMap<String, String> cachedCodes = <String, String>{}.obs;
   final RxList<String> smsRoutingTargets = <String>[].obs;
@@ -431,6 +436,8 @@ class Settings {
       'hostedToken': hostedToken.value,
       'keychainDefaultPassword': keychainDefaultPassword.value,
       'isSmsRouter': isSmsRouter.value,
+      'localSmsEnabled': localSmsEnabled.value,
+      'localSmsBackfilled': localSmsBackfilled.value,
       'developerEnabled': developerEnabled.value,
       'vpnWarned': vpnWarned.value,
       'smsForwardingTargets': smsRoutingTargets,
@@ -611,6 +618,8 @@ class Settings {
     ss.settings.hostedToken.value = map['hostedToken'];
     ss.settings.keychainDefaultPassword.value = map['keychainDefaultPassword'];
     ss.settings.isSmsRouter.value = map['isSmsRouter'] ?? false;
+    ss.settings.localSmsEnabled.value = map['localSmsEnabled'] ?? false;
+    ss.settings.localSmsBackfilled.value = map['localSmsBackfilled'] ?? false;
     ss.settings.developerEnabled.value = map['developerEnabled'] ?? false;
     ss.settings.vpnWarned.value = map['vpnWarned'] ?? false;
     ss.settings.cachedCodes.value = map['cachedCodes'] ?? {};
@@ -788,6 +797,8 @@ class Settings {
     s.hostedToken.value = map['hostedToken'];
     s.keychainDefaultPassword.value = map['keychainDefaultPassword'];
     s.isSmsRouter.value = map['isSmsRouter'] ?? false;
+    s.localSmsEnabled.value = map['localSmsEnabled'] ?? false;
+    s.localSmsBackfilled.value = map['localSmsBackfilled'] ?? false;
     s.developerEnabled.value = map['developerEnabled'] ?? false;
     s.vpnWarned.value = map['vpnWarned'] ?? false;
     s.cachedCodes.value =  map['cachedCodes'] is String ? jsonDecode(map['cachedCodes']).cast<String, String>() : <String, String>{};

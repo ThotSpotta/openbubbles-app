@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
 import 'dart:math';
@@ -430,15 +431,34 @@ class RustPushBackend implements BackendService {
       {CancelToken? cancelToken, String? existingGuid}) async {
     var handle = service == "SMS" ? await getDefaultSMSHandle() : await getDefaultHandle();
     var formattedHandles = addresses.map((e) => RustPushBBUtils.rustHandleToBB(e)).toList();
+    // Without router mode there is no Apple device to relay to, so a new SMS chat is
+    // carried entirely by the SIM. Routing stub is how those chats are marked.
+    final localOnly = service == "SMS" && ss.settings.localSmsEnabled.value && !ss.settings.isSmsRouter.value;
     var chat = Chat(
       guid: existingGuid ?? uuid.v4(),
       participants: formattedHandles,
       usingHandle: handle,
       isRpSms: service == "SMS",
+      isRoutingStub: localOnly,
       senderIsKnown: formattedHandles.any((handle) => !(handle.contact?.isShared ?? true)),
     );
     chat.save(); //save for reflectMessage
-    if (message != null) {
+    if (message != null && localOnly) {
+      final newMessage = Message(
+        text: message.string,
+        attributedBody: [message],
+        threadOriginatorPart: "0:0:0",
+        dateCreated: DateTime.now(),
+        hasAttachments: false,
+        isFromMe: true,
+        guid: "temp-${randomString(8)}",
+        handleId: 0,
+      );
+      // Nothing was stored under the temp guid here, so the sent copy is what we persist.
+      final sent = await sendLocalSms(chat, newMessage);
+      sent.chat.target = chat;
+      sent.save();
+    } else if (message != null) {
       var msg = await api.newMsg(
           conversation: await chat.getConversationData(),
           message: api.Message.message(api.NormalMessage(
@@ -495,6 +515,86 @@ class RustPushBackend implements BackendService {
     return attachment.getFile();
   }
 
+  /// True when a chat's messages only ever travel over this device's SIM.
+  ///
+  /// A router also mirrors its SMS to the user's Apple devices over APNs, so those chats
+  /// keep the normal send path and reach the SIM via [Message.forwardIfNessesary]. Without
+  /// router mode there is nothing on the other end of APNs, so we go straight to the SIM.
+  bool sendsLocalSmsOnly(Chat chat) => chat.isLocalSms && !ss.settings.isSmsRouter.value;
+
+  /// Sends [m] over the SIM and returns a *copy* of it carrying a permanent guid.
+  ///
+  /// The copy matters: callers pass the sent message's own guid as the guid to replace
+  /// (`matchMessageWithExisting(c, m.guid!, newMessage)`), reading it after this future
+  /// completes. Renaming [m] in place would make both guids identical, the stored temp
+  /// message would never be found, and the bubble would sit on "Sending" forever.
+  ///
+  /// Throws on failure so the caller's error handling marks the message as failed exactly
+  /// as it would for a failed APNs send.
+  Future<Message> sendLocalSms(Chat chat, Message m, {Attachment? attachment}) async {
+    final attachments =
+        attachment != null ? [attachment] : m.fetchAttachments()?.whereNotNull().toList() ?? <Attachment>[];
+    final addresses = chat.participants.map((e) => e.address).where((e) => e.isPhoneNumber).toList();
+    if (addresses.isEmpty) {
+      throw Exception("This conversation has no phone number to text");
+    }
+
+    // The provider write we're about to cause comes back through SMSObserver; suppress it,
+    // since this message is already in the database.
+    pushService.disableOutgoingSms = true;
+    try {
+      final useMMS = addresses.length > 1 || attachments.isNotEmpty || !isNullOrEmpty(m.subject);
+      final int status;
+      if (useMMS) {
+        status = await TelephonyPlus().sendMMS(
+          addresses: addresses,
+          message: m.text?.trim() == "" ? null : m.text,
+          subject: m.subject,
+          threadId: chat.telephonyId,
+          attachments: await Future.wait(attachments.map((e) => e.toTelephony())),
+        );
+      } else {
+        status = await TelephonyPlus().sendSMS(
+          address: addresses.first,
+          threadId: chat.telephonyId,
+          message: m.text!,
+        );
+      }
+      if (status != -1) {
+        throw Exception("Failed to send SMS with status $status");
+      }
+    } finally {
+      unawaited(Future.delayed(const Duration(seconds: 5)).then((_) => pushService.disableOutgoingSms = false));
+    }
+
+    // Safe to set on the original — it's the guid that must not change here. This stops
+    // forwardIfNessesary from putting the same text back on the wire.
+    m.hasBeenForwarded = true;
+
+    // A permanent guid is what marks the message as no longer sending. Only the fields
+    // Message.replaceMessage copies onto the stored row, plus the attachments the caller
+    // re-matches, need to carry over.
+    return Message(
+      guid: uuid.v4(),
+      handleId: m.handleId,
+      handle: m.handle,
+      text: m.text,
+      subject: m.subject,
+      dateCreated: m.dateCreated,
+      // Deliberately no dateDelivered: a successful send only tells us the message left the
+      // radio, not that it reached anyone. Claiming "Delivered" would overstate that.
+      isFromMe: true,
+      hasDdResults: m.hasDdResults,
+      hasAttachments: m.hasAttachments,
+      attachments: m.attachments,
+      attributedBody: m.attributedBody,
+      threadOriginatorGuid: m.threadOriginatorGuid,
+      threadOriginatorPart: m.threadOriginatorPart,
+      expressiveSendStyleId: m.expressiveSendStyleId,
+      hasBeenForwarded: true,
+    );
+  }
+
   Future<List<api.MessageTarget>> getSMSTargets(String handle) async {
     if (ss.settings.isSmsRouter.value) {
       var registered = await api.getMyPhoneHandles(state: pushService.state!.client);
@@ -509,6 +609,10 @@ class RustPushBackend implements BackendService {
 
   @override
   Future<Message> sendAttachment(Chat chat, Message m, bool isAudioMessage, Attachment att, {void Function(int p1, int p2)? onSendProgress, CancelToken? cancelToken}) async {
+    if (sendsLocalSmsOnly(chat)) {
+      onSendProgress?.call(1, 1);
+      return await sendLocalSms(chat, m, attachment: att);
+    }
     if (chat.isRpSms && !smsForwardingEnabled()) {
       throw Exception("SMS is not enabled (enable in settings -> user)");
     }
@@ -844,6 +948,9 @@ class RustPushBackend implements BackendService {
 
   @override
   Future<Message> sendMessage(Chat chat, Message m, {CancelToken? cancelToken}) async {
+    if (sendsLocalSmsOnly(chat)) {
+      return await sendLocalSms(chat, m);
+    }
     if (chat.isRpSms && !smsForwardingEnabled()) {
       throw Exception("SMS is not enabled (enable in settings -> user)");
     }
@@ -971,6 +1078,8 @@ class RustPushBackend implements BackendService {
 
   @override
   Future<bool> markRead(Chat chat, bool notifyOthers) async {
+    // Nothing is listening over APNs for a SIM-only conversation.
+    if (sendsLocalSmsOnly(chat)) return true;
     if (chat.isRpSms) notifyOthers = false;
     var latestMsg = chat.latestMessage.guid;
     var data = await chat.getConversationData();
@@ -993,6 +1102,7 @@ class RustPushBackend implements BackendService {
 
   @override
   Future<bool> markUnread(Chat chat) async {
+    if (sendsLocalSmsOnly(chat)) return true;
     var latestMsg = chat.latestMessage.guid;
     var data = await chat.getConversationData();
     data.participants = [await chat.ensureHandle()];
